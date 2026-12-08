@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location(
-    "core_layout", Path(__file__).resolve().parents[2] / "test/e2e/core_layout.py"
+    "core_layout", Path(__file__).resolve().parents[2] / "tests/e2e/core_layout.py"
 )
 core_layout = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(core_layout)
@@ -22,7 +22,7 @@ class CoreLayoutTests(unittest.TestCase):
             adapter = root / "packages/mayhem-adapter-hermes"
             fixtures = root / "packages/mayhem-server/app/tests/e2e"
             fixtures.mkdir(parents=True)
-            with patch.object(core_layout, "__file__", str(adapter / "test/e2e/core_layout.py")):
+            with patch.object(core_layout, "__file__", str(adapter / "tests/e2e/core_layout.py")):
                 with patch.dict(os.environ, {}, clear=True):
                     self.assertEqual(core_layout.core_fixtures(), fixtures)
                     self.assertEqual(core_layout.core_build_dir(fixtures), root / "packages/mayhem-server/target/debug")

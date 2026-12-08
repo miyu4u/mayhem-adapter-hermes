@@ -33,10 +33,10 @@ With the installed-host variables from the runtime section set, run:
 ```sh
 export MAYHEM_CORE_E2E=/path/to/mayhem/packages/mayhem-server/app/tests/e2e
 export MAYHEM_BIN_DIR=/path/to/mayhem-binaries
-PYTHONPATH="src:$MAYHEM_TEST_HERMES_SOURCE" "$MAYHEM_TEST_HERMES_PYTHON" -B -m unittest discover -s test/e2e -v
+PYTHONPATH="src:$MAYHEM_TEST_HERMES_SOURCE" "$MAYHEM_TEST_HERMES_PYTHON" -B -m unittest discover -s tests/e2e -v
 ```
 
-Set `MAYHEM_TEST_FIRST_NATIVE=1` on macOS to enable the [native Ink checks](../test/e2e/test_first_native.py). The [native turn test](../test/e2e/test_turn_native.py) also requires `MAYHEM_TEST_CORE` and `MAYHEM_TEST_MIGRATION` set to the absolute paths of the Core and migrations binaries, alongside the installed-host settings.
+Set `MAYHEM_TEST_FIRST_NATIVE=1` on macOS to enable the [native Ink checks](../tests/e2e/test_first_native.py). The [native turn test](../tests/e2e/test_turn_native.py) also requires `MAYHEM_TEST_CORE` and `MAYHEM_TEST_MIGRATION` set to the absolute paths of the Core and migrations binaries, alongside the installed-host settings.
 
 To include the native macOS Hermes scenarios, run the same E2E command with these additional exports. The fixtures start their own Core and exercise Hermes against a fixture provider.
 
