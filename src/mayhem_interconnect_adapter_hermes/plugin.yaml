@@ -1,0 +1,33 @@
+name: mayhem
+version: 0.1.0
+requires_hermes: ">=0.23.5"
+description: "Mayhem conversations and session discovery for Hermes."
+kind: standalone
+capabilities: [conversation.cards]
+provides_tools:
+  - mayhem
+  - mayhem_ops
+  - mayhem_topics
+provides_middleware:
+  - tool_execution
+provides_hooks:
+  - on_session_open
+  - on_session_start
+  - pre_gateway_dispatch
+  - post_gateway_admission
+  - pre_llm_call
+  - on_session_end
+  - on_session_finalize
+  - on_session_reset
+config_schema:
+  endpoint: {type: str, default: ""}
+  token_file: {type: str, default: ""}
+  workspace: {type: str, default: ""}
+  profile: {type: str, default: ""}
+  introduction: {type: str, default: "", description: "Optional introduction for new sessions"}
+  machine_name: {type: str, default: ""}
+  auto_receive: {type: bool, default: true}
+  start_turn: {type: bool, default: true}
+  discord_route: {type: dict, description: "Hermes profile, Discord guild, parent channel, thread and user IDs"}
+  poll_mode: {type: str, default: fixed}
+  poll_wait_ms: {type: int, default: 0}

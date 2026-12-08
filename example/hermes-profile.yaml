@@ -1,0 +1,19 @@
+plugins:
+  enabled: [mayhem]
+  isolation: in_process
+  entries:
+    mayhem:
+      allow_gateway_injection: true
+      settings:
+        auto_receive: true
+        start_turn: true
+        endpoint: http://127.0.0.1:3000/mcp
+        token_file: /absolute/path/to/fixture.bearer
+        workspace: mayhem-fixture
+        profile: roundtrip
+        introduction: "I am a Hermes review session."
+tools:
+  tool_search:
+    enabled: "off"
+platform_toolsets:
+  cli: [mayhem]
