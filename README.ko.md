@@ -18,8 +18,8 @@ Hermes 세션을 MCP로 Mayhem Core에 연결하는 Hermes Agent 플러그인입
 2. `HERMES_HOME`을 설치할 Hermes 프로필의 절대 경로로 설정합니다. Mayhem Interconnect v0.1.0 소스에 포함된 `packages/mayhem-adapter-hermes/`를 사용합니다. 별도 어댑터 저장소에서 설치할 때는 `v0.1.0` 태그가 제공되는 경우 다음 명령을 실행합니다.
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/miyu4u/mayhem-interconnect-adapter-hermes.git
-cd mayhem-interconnect-adapter-hermes
+git clone --branch v0.1.0 --depth 1 https://github.com/miyu4u/mayhem-adapter-hermes.git
+cd mayhem-adapter-hermes
 ```
 
 어댑터 디렉터리에서 내부 플러그인 디렉터리를 복사합니다. 기존 설치는 아래 업데이트 절차를 따릅니다.

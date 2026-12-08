@@ -14,8 +14,8 @@ Use this adapter with the companion Mayhem Core release. The [plugin manifest](s
 2. Set `HERMES_HOME` to the target profile's absolute directory. From the Mayhem Interconnect v0.1.0 source tree, use `packages/mayhem-adapter-hermes/` as the adapter directory. If installing from the separate adapter repository, use its `v0.1.0` tag when available:
 
    ```sh
-   git clone --branch v0.1.0 --depth 1 https://github.com/miyu4u/mayhem-interconnect-adapter-hermes.git
-   cd mayhem-interconnect-adapter-hermes
+   git clone --branch v0.1.0 --depth 1 https://github.com/miyu4u/mayhem-adapter-hermes.git
+   cd mayhem-adapter-hermes
    ```
 
    For a fresh installation, run the following commands from the adapter directory to copy the plugin. For an existing installation, follow the update procedure below.
