@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-  workflow_dispatch:
+    branches: [main]
+  pull_request:
+    types: [synchronize]
 
 permissions:
   contents: read
@@ -13,6 +15,7 @@ env:
 jobs:
   python-test:
     name: Python test
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -29,10 +32,9 @@ jobs:
 
   python-typecheck:
     name: Python typecheck
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Report existing Pyright errors without blocking the other CI checks.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
         with:
@@ -63,6 +65,7 @@ jobs:
 
   hermes-plugin-check:
     name: Hermes plugin check
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
