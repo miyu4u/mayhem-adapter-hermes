@@ -180,13 +180,14 @@ class DiscordSurface:
             return False
         bot, _ = connection
         channel, actor, data = interaction.channel, interaction.user, interaction.data
+        command_id = data.get("id") if isinstance(data, dict) else None
         if (interaction.type is not discord.InteractionType.application_command or interaction.client is not bot
                 or not isinstance(data, dict) or not bot.is_ready()
                 or bot.tree.get_command("mayhem", guild=self.guild) is not self.group
                 or getattr(interaction.command, "root_parent", None) is not self.group or not bot.user or not bot.user.bot
                 or interaction.application_id != bot.application_id or bot.user.id != interaction.application_id
                 or not snowflake(str(interaction.id)) or data.get("name") != "mayhem" or data.get("type") != 1
-                or not snowflake(data.get("id")) or data.get("guild_id") != cfg["guild_id"]
+                or not snowflake(command_id) or data.get("guild_id") != cfg["guild_id"]
                 or str(interaction.guild_id) != cfg["guild_id"] or not isinstance(channel, discord.Thread)
                 or str(channel.id) != cfg["thread_id"] or str(channel.parent_id) != cfg["parent_id"]
                 or channel.guild.id != interaction.guild_id or channel.archived or channel.locked
@@ -194,7 +195,7 @@ class DiscordSurface:
                 or actor.guild.id != interaction.guild_id):
             return False
         return self.receipt() == {"application_id": str(interaction.application_id), "guild_id": cfg["guild_id"],
-                                  "command_id": data["id"]}
+                                  "command_id": command_id}
 
     def _execute(self, connection, interaction, action, options):
         if not self._admit(connection, interaction) or self.connection is not connection:

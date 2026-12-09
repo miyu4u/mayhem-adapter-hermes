@@ -35,6 +35,8 @@ def register_chat(ctx, route, *, submit: Submit, tool, parse, render, is_enrolle
 
     def handle(arguments, *, session_id=None, tool_call_id=None):
         native = session_id
+        if not _text(native):
+            return failure("discord_human_turn_required")
         local = _local_session(native)
         observed = call.get()
         turn_id = None
@@ -45,7 +47,7 @@ def register_chat(ctx, route, *, submit: Submit, tool, parse, render, is_enrolle
             if is_enrolled(native):
                 return enrolled(arguments, session_id=native, tool_call_id=call_id)
         else:
-            if not observed or not _text(native) or observed[0] != native or not all(map(_text, observed[1:])):
+            if not observed or observed[0] != native or not all(map(_text, observed[1:])):
                 return failure("discord_human_turn_required")
             _, turn_id, call_id = observed
         parsed = parse(arguments)

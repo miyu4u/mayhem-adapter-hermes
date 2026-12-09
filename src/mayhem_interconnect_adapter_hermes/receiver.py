@@ -6,7 +6,7 @@ import logging
 from threading import Condition, Event, Lock, RLock, Thread, current_thread
 from time import monotonic
 
-from .binding import BindingError
+from .binding import Binding, BindingError
 from .connector.adapter.interface import ActionNotApplied, CallError, InboxWait
 
 
@@ -22,7 +22,7 @@ def _id(value):
 class _Lane:
     native: str
     key: str | None
-    binding: object
+    binding: Binding
     route: object = None
     identity_only: bool = False
     cancelled: Event = field(default_factory=Event)
@@ -77,7 +77,7 @@ class Receiver:
         self.lifecycle = RLock()
         # A replaced lane still shares its predecessor's fetch/claim boundary.
         self.read_locks = tuple(Lock() for _ in range(32))
-        self.lanes = {}
+        self.lanes: dict[str, _Lane] = {}
         self.closed = False
         self._attaching = None
         self.worker = None
@@ -203,8 +203,11 @@ class Receiver:
             self.changed.notify_all()
 
     def _recover_lane(self, lane):
+        recover = self.recover
+        if recover is None:
+            return
         try:
-            self.recover(self, lane)
+            recover(self, lane)
         except (CallError, BindingError, OSError, ValueError) as error:
             with self.changed:
                 if not self.owns_recovery(lane):
@@ -391,6 +394,7 @@ class Receiver:
         if not _id(native):
             raise CallError("native_session_required")
         lane = self._attach(native, None, binding, None)
+        assert lane is not None
         with self._manual_read(lane):
             if lane.cancelled.is_set() or lane.stale:
                 raise CallError("stale_incarnation")

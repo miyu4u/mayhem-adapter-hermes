@@ -23,7 +23,7 @@ def _payload(value):
     return value
 
 
-def _request(payload):
+def _request(payload: object) -> TypeGuard[dict]:
     return (isinstance(payload, dict) and payload.get("kind") == "rpc.request"
             and payload.get("operation") == "conversation.ask"
             and isinstance(payload.get("payload"), str)
@@ -43,9 +43,10 @@ def manual_page(page):
             item = {key: value for key, value in item.items() if key not in {"reply_example", "delivery_note"}}
             if "payload" in item:
                 payload = item["payload"]
-                item["payload"] = _payload(payload)
-                if _request(payload):
-                    item["payload"]["request_id"] = payload["request_id"]
+                rendered = _payload(payload)
+                if isinstance(rendered, dict) and _request(payload):
+                    rendered["request_id"] = payload["request_id"]
+                item["payload"] = rendered
         items.append(item)
     return {**page, "items": items}
 

@@ -1,15 +1,19 @@
 """Coordinate native requests, active routes, and delivery evidence."""
 
 import sqlite3
+from collections.abc import Callable
 from threading import Lock, RLock
 from time import monotonic
 
 from ..binding import BindingError
 from ..connector.adapter.interface import ActionNotApplied, CallError, InboxItemTooLarge
 from ..display import nonblank as _text
+from ..receiver import Receiver
 from ..service.service import _UNCERTAIN
 from ..surface.discord.contracts import DiscordBinding, DiscordChatReference, DiscordCommandReference
 from ..surface.interface import InkReference, MayhemRequest, MayhemResult
+from .delivery import Delivery
+from .host_state import DiscordStateStore
 from .manual_receipts import ManualReceipts
 
 _CONTEXT_CAPABILITY = "messages.receipt.context_enqueued"
@@ -54,14 +58,14 @@ class MayhemAdapterGateway:
         self.unloaded = False
         self.manual_receipts = ManualReceipts(scope, service, host_state, lock=self.lock, bind=self._bound,
                                               binding_error=self._binding_error, is_unloaded=lambda: self.unloaded)
-        self.receiver = None
-        self.presence = None
-        self.ink_delivery = None
-        self.ink_deliver = None
-        self.discord_store = None
-        self.discord_target = None
-        self.discord_receiver = None
-        self.receive_notice = None
+        self.receiver: Receiver | None = None
+        self.presence: Receiver | None = None
+        self.ink_delivery: Delivery | None = None
+        self.ink_deliver: Callable[[str, str, str], object] | None = None
+        self.discord_store: DiscordStateStore | None = None
+        self.discord_target: str | None = None
+        self.discord_receiver: Receiver | None = None
+        self.receive_notice: str | None = None
 
     @property
     def configured(self):
@@ -153,14 +157,14 @@ class MayhemAdapterGateway:
     def resume_binding(self, native):
         reader = self.receiver or self.presence
         observed = reader.current_lane(native) if reader else None
-        if observed is not None and reader.owns_recovery(observed):
+        if reader is not None and observed is not None and reader.owns_recovery(observed):
             return "Mayhem is reconnecting to the same session."
         with self.lock:
             lane = reader.current_lane(native) if reader else None
-            if lane is not None and reader.owns_recovery(lane):
+            if reader is not None and lane is not None and reader.owns_recovery(lane):
                 return "Mayhem is reconnecting to the same session."
             route = self.registry.for_native("ink", native)
-            if lane is not None and route is lane.route:
+            if reader is not None and lane is not None and route is lane.route:
                 if lane is observed:
                     reader.cancel_recovery(native=native, fence=True)
                     caps = tuple(cap for cap in lane.binding.capabilities if cap == _CONTEXT_CAPABILITY)
@@ -202,7 +206,7 @@ class MayhemAdapterGateway:
             outgoing = ()
             rows.append(("outgoing", None, "unavailable"))
         rows.extend(("outgoing", rid, category(rid)) for rid in outgoing if _text(rid))
-        ids = set(incoming or ())
+        ids: set[str] = set(incoming or ())
         if incoming is None:
             rows.append(("incoming", None, "unavailable"))
         if delivery is not None:
@@ -278,20 +282,21 @@ class MayhemAdapterGateway:
                 cwd = self.session_cwd(session_id)
                 if _text(cwd):
                     args = {**args, "cwd": cwd}
-            auto_inbox = action == "inbox" and self.receiver and _CONTEXT_CAPABILITY in binding.capabilities
+            receiver, delivery = self.receiver, self.ink_delivery
             if action in {"send", "ask"}:
                 outbound_started = True
                 result = self.service.submit_outbound(context, tool_call_id, action, args)
-            elif auto_inbox:
+            elif (action == "inbox" and receiver is not None and delivery is not None
+                  and _CONTEXT_CAPABILITY in binding.capabilities):
                 delegated_manual = True
-                result = self.receiver.manual(session_id, binding, lambda: self.service.conversation(action, args, context),
-                                              self.ink_delivery.claim_manual, call_id=tool_call_id)
+                result = receiver.manual(session_id, binding, lambda: self.service.conversation(action, args, context),
+                                         delivery.claim_manual, call_id=tool_call_id)
             else:
                 result = self.service.conversation(action, args, context)
             if action == "inbox":
                 if self.receive_notice:
                     result = {**result, "receive_notice": self.receive_notice}
-                if not auto_inbox:
+                if not delegated_manual:
                     self.manual_receipts.queue(session_id, tool_call_id, binding, result)
             return MayhemResult(result)
         except CallError as error:
@@ -401,24 +406,27 @@ class MayhemAdapterGateway:
     def _listen_discord(self, native, binding, ref, interaction_id):
         if not _text(interaction_id) or ref.deliver is None:
             return MayhemResult.failed("invalid_input")
+        receiver, store = self.discord_receiver, self.discord_store
+        if receiver is None or store is None:
+            return MayhemResult.failed("discord_route_changed")
         route = self.registry.open("discord", self.discord_target, native,
                                    binding=_generation(binding), owner=ref.owner, deliver=ref.deliver)
         if not ref.current():
             self.registry.retire(route)
             return MayhemResult.failed("discord_route_changed")
         try:
-            self.discord_receiver.start(native, ref.key, binding, route=route)
+            receiver.start(native, ref.key, binding, route=route)
             if not ref.current() or self.registry.resolve(route) is None:
                 self._retire_discord(route)
                 return MayhemResult.failed("discord_route_changed")
-            self.discord_store.record_listen(interaction_id, native, binding.session_id, binding.incarnation)
+            store.record_listen(interaction_id, native, binding.session_id, binding.incarnation)
         except (CallError, *_LOCAL_ERRORS):
             self._retire_discord(route)
             raise
         return MayhemResult(binding.session_id)
 
     def _retire_discord(self, route):
-        if self.registry.retire(route):
+        if self.registry.retire(route) and self.discord_receiver is not None:
             self.discord_receiver.fence(route=route)
 
     def stop_discord(self, native, owner):
@@ -432,7 +440,8 @@ class MayhemAdapterGateway:
 
     def finish_discord(self):
         self.fence_discord()
-        self.discord_receiver.finish()
+        if self.discord_receiver is not None:
+            self.discord_receiver.finish()
 
     def _submit_chat(self, request):
         ref = request.reference
@@ -502,7 +511,7 @@ class MayhemAdapterGateway:
         self.begin(session_id)
         if _text(session_id):
             self.manual_receipts.reconcile(session_id)
-            if self.receiver is not None:
+            if self.receiver is not None and self.ink_delivery is not None:
                 return self.receiver.context(session_id, self.ink_delivery.context)
 
     def end_turn(self, session_id=None):

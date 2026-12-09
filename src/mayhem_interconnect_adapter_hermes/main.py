@@ -44,12 +44,10 @@ def create_ink_surface(gateway, ctx):
 
 
 def configure_ink_receiver(gateway, post_card, inject_message, start_turn, *, adaptive=False, wait_ms=0):
-    if start_turn:
-        def deliver(text, _delivery, key):
+    def deliver(text, delivery_id, key):
+        if start_turn:
             return inject_message(text, session_key=key)
-    else:
-        def deliver(text, delivery_id, key):
-            return post_card({"id": delivery_id, "text": text}, session_key=key)
+        return post_card({"id": delivery_id, "text": text}, session_key=key)
 
     gateway.ink_deliver = deliver
     gateway.ink_delivery = Delivery(gateway.service, gateway.host_state, gateway.registry, start_turn=start_turn)
