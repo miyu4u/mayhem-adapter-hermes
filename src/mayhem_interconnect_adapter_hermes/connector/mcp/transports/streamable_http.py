@@ -51,12 +51,14 @@ class _HTTPSession:
 class StreamableHTTPTransport:
     def __init__(self, endpoint: str, token_file: Path):
         self._url = urlsplit(endpoint)
-        if (self._url.scheme not in {"http", "https"} or not self._url.hostname
+        host = self._url.hostname
+        if (self._url.scheme not in {"http", "https"} or not host
                 or self._url.username or self._url.password or self._url.query or self._url.fragment
                 or self._url.path != "/mcp"
-                or (self._url.scheme == "http" and self._url.hostname not in {"127.0.0.1", "::1"})
+                or (self._url.scheme == "http" and host not in {"127.0.0.1", "::1"})
                 or not token_file.is_absolute()):
             raise MCPError("invalid_mcp_configuration", not_applied=True)
+        self._host = host
         self._token_file = token_file
 
     def open_session(self) -> _HTTPSession:
@@ -84,7 +86,7 @@ class StreamableHTTPTransport:
         if protocol:
             headers["MCP-Protocol-Version"] = protocol
         kind = http.client.HTTPSConnection if self._url.scheme == "https" else http.client.HTTPConnection
-        conn = kind(self._url.hostname, self._url.port, timeout=2)
+        conn = kind(self._host, self._url.port, timeout=2)
         try:
             try:
                 conn.connect()

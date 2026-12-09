@@ -2,6 +2,7 @@
 
 from threading import Lock
 
+from ...display import nonblank
 from ..mcp.client import MCPClient
 from ..mcp.transports.interface import Cancellation, MCPError
 from .interface import ActionNotApplied, CallError, InboxItemTooLarge
@@ -52,10 +53,10 @@ class MCPAdapter:
         if result.get("isError") is True:
             code = data.get("code")
             if code == "inbox_item_too_large":
-                details = [data.get(key) for key in ("delivery_id", "message_id", "resume_cursor")]
-                if not all(isinstance(value, str) and value.strip() for value in details):
+                delivery, message, cursor = (data.get(key) for key in ("delivery_id", "message_id", "resume_cursor"))
+                if not (nonblank(delivery) and nonblank(message) and nonblank(cursor)):
                     raise CallError("mcp_invalid_response")
-                raise InboxItemTooLarge(*details)
+                raise InboxItemTooLarge(delivery, message, cursor)
             if code in (
                 "forbidden", "stale_incarnation", "invalid_input", "idempotency_conflict",
                 "cursor_expired", "not_found", "inactive_session", "inbox_payload_too_large",

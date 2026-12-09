@@ -52,6 +52,7 @@ class OutboundJournal:
         identity = json.dumps([context["session_id"], call_id], separators=(",", ":"))
         key = hashlib.sha256(identity.encode()).hexdigest()
         with self._connect(context, create=True) as db:
+            assert db is not None
             db.execute("""CREATE TABLE IF NOT EXISTS intent (
                 key TEXT PRIMARY KEY, action TEXT NOT NULL, target TEXT NOT NULL, body TEXT NOT NULL,
                 scope TEXT NOT NULL, sender TEXT NOT NULL, receipt TEXT, pending INTEGER NOT NULL DEFAULT 1
