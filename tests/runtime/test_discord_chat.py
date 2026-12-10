@@ -91,7 +91,7 @@ async def exercise(with_document, reload_plugin=False):
     from hermes_cli.plugins import get_plugin_manager
     from hermes_cli.lifecycle import invoke_hook
     from hermes_constants import get_hermes_home
-    from mayhem_interconnect_adapter_hermes.session_storage import LegacySessionAdapter, SessionAdapter, SessionStorage
+    from mayhem_interconnect_adapter_hermes.session import LegacySessionAdapter, SessionAdapter, SessionStorage
     from model_tools import handle_function_call
     from plugins.platforms.discord.adapter import DiscordAdapter
     from tests.fakes.platforms.discord_standin import DiscordStandin

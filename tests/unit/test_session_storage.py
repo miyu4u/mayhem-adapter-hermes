@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock
 
-from mayhem_interconnect_adapter_hermes.session_storage import SessionInterface, SessionStorage
+from mayhem_interconnect_adapter_hermes.session import SessionInterface, SessionStorage
 
 
 class SessionStorageTests(unittest.TestCase):

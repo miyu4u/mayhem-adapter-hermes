@@ -38,7 +38,7 @@ OPS_STEPS = (
 def native_probe(port):
     # These are the installed host's actual loader, agent, dispatcher and store.
     from hermes_cli.plugins import get_plugin_manager
-    from mayhem_interconnect_adapter_hermes.session_storage import LegacySessionAdapter, SessionAdapter, SessionStorage
+    from mayhem_interconnect_adapter_hermes.session import LegacySessionAdapter, SessionAdapter, SessionStorage
     from run_agent import AIAgent
 
     get_plugin_manager().discover_and_load()

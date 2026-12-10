@@ -18,7 +18,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "src/mayhem_interconnect_adapter_
 def native_probe():
     from hermes_cli.plugins import get_plugin_manager
     from hermes_constants import get_hermes_home
-    from mayhem_interconnect_adapter_hermes.session_storage import LegacySessionAdapter, SessionAdapter, SessionStorage
+    from mayhem_interconnect_adapter_hermes.session import LegacySessionAdapter, SessionAdapter, SessionStorage
     from model_tools import get_tool_definitions, handle_function_call
     from tools.registry import registry
 
