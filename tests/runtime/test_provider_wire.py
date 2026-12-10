@@ -38,15 +38,15 @@ OPS_STEPS = (
 def native_probe(port):
     # These are the installed host's actual loader, agent, dispatcher and store.
     from hermes_cli.plugins import get_plugin_manager
-    from hermes_state import SessionDB
+    from mayhem_interconnect_adapter_hermes.session import LegacySessionAdapter, SessionAdapter, SessionStorage
     from run_agent import AIAgent
 
     get_plugin_manager().discover_and_load()
-    with SessionDB() as store:
+    with SessionStorage(LegacySessionAdapter(), SessionAdapter()) as store:
         agent = AIAgent(
             base_url=f"http://127.0.0.1:{port}/v1", api_key="fixture-provider-key",
             provider="custom", api_mode="chat_completions", model="fixture-model",
-            enabled_toolsets=["mayhem"], session_id=SESSION, session_db=store,
+            enabled_toolsets=["mayhem"], session_id=SESSION, **store.agent_kwargs(),
             max_iterations=len(OPS_STEPS) + 2, quiet_mode=True, skip_memory=True, skip_context_files=True,
             skip_background_review=True, ephemeral_system_prompt="Synthetic test.",
         )
@@ -373,7 +373,8 @@ class ProviderWireTests(unittest.TestCase):
                           f'(allow file-write* (subpath "{root}") (literal "/dev/null")) '
                           f'(deny network-outbound (remote ip "*:*")) '
                           f'(allow network-outbound (remote ip "localhost:{server.server_port}"))')
-                bootstrap = ("import runpy,sys; sys.path.insert(0,sys.argv[1]); import hermes_bootstrap; "
+                bootstrap = ("import runpy,sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import hermes_bootstrap; "
+                             "sys.path.append(str(Path(sys.argv[2]).resolve().parents[2] / \'src\'));"
                              "runpy.run_path(sys.argv[2])['native_probe'](int(sys.argv[3]))")
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()

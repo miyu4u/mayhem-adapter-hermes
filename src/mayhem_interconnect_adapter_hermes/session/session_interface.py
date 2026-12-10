@@ -1,0 +1,13 @@
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from pathlib import Path
+from typing import Any, Protocol
+
+
+class SessionInterface(Protocol):
+    def open(self, home: Path | None, *, read_only: bool) -> AbstractContextManager[Any]: ...
+    def agent_kwargs(self, handle: Any) -> dict[str, Any]: ...
+    def create_session(self, handle: Any, session_id: str, source: str, *, cwd: str | None) -> None: ...
+    def append_message(self, handle: Any, session_id: str, role: str, *, content: str,
+                       tool_name: str, tool_call_id: str) -> int: ...

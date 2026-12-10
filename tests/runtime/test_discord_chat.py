@@ -91,7 +91,7 @@ async def exercise(with_document, reload_plugin=False):
     from hermes_cli.plugins import get_plugin_manager
     from hermes_cli.lifecycle import invoke_hook
     from hermes_constants import get_hermes_home
-    from hermes_state import SessionDB
+    from mayhem_interconnect_adapter_hermes.session import LegacySessionAdapter, SessionAdapter, SessionStorage
     from model_tools import handle_function_call
     from plugins.platforms.discord.adapter import DiscordAdapter
     from tests.fakes.platforms.discord_standin import DiscordStandin
@@ -300,7 +300,7 @@ async def exercise(with_document, reload_plugin=False):
             ):
                 registration = logical
                 cwd = str(home / native)
-                with SessionDB() as db:
+                with SessionStorage(LegacySessionAdapter(), SessionAdapter()) as db:
                     db.create_session(native, "tui", cwd=cwd)
                 # See GatewayRunner._set_session_env and tui_gateway.server._set_session_context.
                 tokens = set_session_vars(platform="local" if surface == "gateway" else "",
@@ -430,8 +430,9 @@ class DiscordChatTests(unittest.TestCase):
                    "HERMES_BUNDLED_PLUGINS": str(root / "bundled"), "HERMES_DISABLE_LAZY_INSTALLS": "1"}
             policy = (f'(version 1)(allow default)(deny file-write*)(allow file-write* (subpath "{root}") (literal "/dev/null"))'
                       f'(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:{provider.server_port}"))')
-            bootstrap = ("import asyncio,os,runpy,sys;sys.path.insert(0,sys.argv[1]);"
+            bootstrap = ("import asyncio,os,runpy,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
                          "sys.path.insert(1,os.path.dirname(sys.argv[2]));import hermes_bootstrap;"
+                         "sys.path.append(str(Path(sys.argv[2]).resolve().parents[2] / \'src\'));"
                          "asyncio.run(runpy.run_path(sys.argv[2])['exercise']("
                          "sys.argv[3] == 'document', sys.argv[4] == 'reload'))")
             provider.results = []

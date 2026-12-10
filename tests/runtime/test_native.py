@@ -18,7 +18,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "src/mayhem_interconnect_adapter_
 def native_probe():
     from hermes_cli.plugins import get_plugin_manager
     from hermes_constants import get_hermes_home
-    from hermes_state import SessionDB
+    from mayhem_interconnect_adapter_hermes.session import LegacySessionAdapter, SessionAdapter, SessionStorage
     from model_tools import get_tool_definitions, handle_function_call
     from tools.registry import registry
 
@@ -39,7 +39,7 @@ def native_probe():
         ))
 
     same, other = "probe_native_1", "probe_native_2"
-    with SessionDB() as transcript:
+    with SessionStorage(LegacySessionAdapter(), SessionAdapter()) as transcript:
         transcript.create_session(same, "cli")
         transcript.create_session(other, "cli")
         assert call("list", {}, same, "missing-token") == {"error": "invalid_bearer_file"}
@@ -181,7 +181,8 @@ class HermesNativeTests(unittest.TestCase):
                 f'(allow network-outbound (remote ip "localhost:{server.server_port}"))'
             )
             bootstrap = (
-                "import runpy, sys; sys.path.insert(0,sys.argv[1]); import hermes_bootstrap; "
+                "import runpy, sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import hermes_bootstrap; "
+                "sys.path.append(str(Path(sys.argv[2]).resolve().parents[2] / \'src\'));"
                 "runpy.run_path(sys.argv[2])['native_probe']()"
             )
             server.calls, server.registrations, server.handshakes, server.acknowledged = [], 0, 0, set()
