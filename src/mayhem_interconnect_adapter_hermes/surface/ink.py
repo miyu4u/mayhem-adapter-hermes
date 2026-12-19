@@ -213,17 +213,20 @@ class InkSurface:
             except _UI_ERRORS:
                 pass
         result = self.submit(MayhemRequest(action, {}, native, reference=reference))
-        history = action == "history" and not result.failure
-        output = render_history(result.payload) if history else self._command_result(result, action)
+        if action == "history" and result.failure is None:
+            rows = result.payload
+            if not isinstance(rows, (list, tuple)):
+                return "Mayhem history unavailable."
+            output = render_history(rows)
+            pending = sum(status == "pending" for _, _, status in rows)
+            update = f"Mayhem questions pending: {pending}."
+        else:
+            output = update = self._command_result(result, action)
         if message is None or not message.ok:
             return output
         with self.lock:
             if self.menus.get(native) is not menu:
                 return output
-        update = output
-        if history:
-            pending = sum(status == "pending" for _, _, status in result.payload)
-            update = f"Mayhem questions pending: {pending}."
         try:
             message.edit(update)
         except _UI_ERRORS:
@@ -249,6 +252,7 @@ class InkSurface:
             route = session_key if _text(session_key) else None
             action, separator, arg = (raw_args or "").partition(" ")
             action = action.strip().lower()
+            reference = None
             with self.lock:
                 menu = self.menus.get(session_id)
                 if menu is None or menu.route != route:
@@ -300,7 +304,7 @@ class InkSurface:
             # Neither the user nor the gateway event loop may have to wait for our menu lock.
             if action == "connections":
                 return _connections(ctx)
-            if action in {"history", "reconnect"}:
+            if reference is not None:
                 return self._progress(ctx, session_id, menu, action, reference)
             return self._choose(ctx, session_id, menu, page)
 

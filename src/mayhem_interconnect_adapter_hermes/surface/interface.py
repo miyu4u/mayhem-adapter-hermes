@@ -8,7 +8,7 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class InkReference:
-    route: str
+    route: str | None
     binding: tuple | None = None
     handle: object | None = field(default=None, repr=False)
 

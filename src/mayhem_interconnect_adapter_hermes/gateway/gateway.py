@@ -82,7 +82,8 @@ class MayhemAdapterGateway:
         if self.registry.resolve(route) is None:
             raise CallError("ink_route_required")
         native, key = route.native, route.target
-        eligible = key and self.receiver and (route.resume or not self.ink_delivery.start_turn)
+        eligible = (key and self.receiver is not None and self.ink_delivery is not None
+                    and (route.resume or not self.ink_delivery.start_turn))
         deliver = self.ink_deliver if eligible and _CONTEXT_CAPABILITY in binding.capabilities else None
         active = self.registry.open("ink", key, native, binding=_generation(binding),
                                     owner=route.owner, resume=route.resume, deliver=deliver, expected=route)
