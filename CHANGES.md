@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-19
+
 ### Changed
 
 - **Upgrade note: Incoming messages no longer start turns automatically in new or empty Ink conversations.** To use Hermes public APIs wherever possible, the adapter now starts automatic turns only when the `on_session_open` hook reports `reason="resume"`.

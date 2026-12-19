@@ -1,5 +1,5 @@
 name: mayhem
-version: 0.1.0
+version: 0.2.0
 requires_hermes: ">=0.23.5"
 description: "Mayhem conversations and session discovery for Hermes."
 kind: standalone
