@@ -100,7 +100,7 @@ class Receiver:
                     if old.binding.incarnation > binding.incarnation:
                         raise CallError("stale_incarnation")
                     if (old.binding.incarnation == binding.incarnation and old.identity_only == identity_only
-                            and (key is None or (key == old.key and route is old.route))):
+                            and (route is None and key is None or key == old.key and route is old.route)):
                         return old
                 lane = self._attaching = _Lane(native, key, binding, route=route, identity_only=identity_only)
             try:
@@ -136,14 +136,14 @@ class Receiver:
             if not lane.identity_only and self.worker is None:
                 self.worker = Thread(target=self._run, name="mayhem-hermes-inbox", daemon=True)
                 self.worker.start()
-            if lane.key and self.heartbeat_worker is None:
+            if (lane.key or lane.route is not None) and self.heartbeat_worker is None:
                 self.heartbeat_worker = Thread(target=self._heartbeats, name="mayhem-hermes-heartbeat", daemon=True)
                 self.heartbeat_worker.start()
             self.changed.notify_all()
         return lane
 
     def start(self, native, key, binding, route=None):
-        if _id(native) and _id(key):
+        if _id(native) and (_id(key) or route is not None):
             return self._attach(native, key, binding, route)
 
     def start_identity(self, native, key, binding, route=None, *, previous=None):
@@ -198,7 +198,7 @@ class Receiver:
             elif not lane.stale and (error.code == "inactive_session" or (heartbeat and error.code == "not_found")):
                 lane.fence()
                 lane.failure = "inactive_session"
-                if lane.key and self.recover:
+                if (lane.key or lane.route is not None) and self.recover:
                     lane.recover_at = monotonic()
             self.changed.notify_all()
 
@@ -285,7 +285,7 @@ class Receiver:
             with self.changed:
                 if self.closed:
                     return
-                lane = min((s for s in self.lanes.values() if s.key and (not s.stale or s.recover_at is not None)),
+                lane = min((s for s in self.lanes.values() if (s.key or s.route is not None) and (not s.stale or s.recover_at is not None)),
                            key=deadline, default=None)
                 if lane is None:
                     self.changed.wait()

@@ -8,7 +8,7 @@ Hermes 세션을 MCP로 Mayhem Core에 연결하는 Hermes Agent 플러그인입
 
 ## 호환성
 
-이 어댑터는 함께 배포되는 Mayhem Core 릴리스와 사용합니다. [플러그인 매니페스트](src/mayhem_interconnect_adapter_hermes/plugin.yaml)에 선언된 최소 Hermes Agent 버전은 **0.23.5**입니다. 이 릴리스 후보는 Discord 연동을 포함해 Hermes Agent **0.23.6**에서 검증했습니다.
+이 어댑터는 함께 배포되는 Mayhem Core 릴리스와 사용합니다. [플러그인 매니페스트](src/mayhem_interconnect_adapter_hermes/plugin.yaml)에 선언된 최소 Hermes Agent 버전은 **0.23.5**입니다. 플러그인과 Discord 연동은 Hermes Agent **1.0.7**에서 검증했습니다. Discord 프로필을 사용하려면 Hermes의 `discord` 추가 패키지를 설치하세요. 업그레이드 후에는 [플러그인 검사 절차](docs/testing.md#plugin-checks)를 따르세요.
 
 
 
@@ -46,12 +46,14 @@ cp -R src/mayhem_interconnect_adapter_hermes "$HERMES_HOME/plugins/mayhem"
 ## 두 세션 협업 빠른 시작
 
 1. 같은 Mayhem workspace와 profile을 쓰는 Ink 대화 두 개를 열고 작업 디렉터리 등으로 세션 A와 B를 구분합니다.
-2. A에서 `/mayhem list`를 실행해 B를 찾고 `/mayhem send <session_id> 현재 작업을 요약해 주세요`를 실행합니다. 설치 예제 설정에서 B는 메시지를 받아 턴을 시작합니다.
+2. B에서 기록이 있는 Ink 대화를 다시 엽니다. A에서 `/mayhem list`를 실행해 B를 찾고 `/mayhem send <session_id> 현재 작업을 요약해 주세요`를 실행합니다. 설치 예제 설정에서 B는 메시지를 받아 턴을 시작합니다.
 3. A의 Hermes에 `mayhem` 도구의 `ask` 동작으로 B에게 질문하도록 요청합니다. B에서 Hermes에 답변을 요청하고 A에서 반환된 요청 ID를 `status` 동작으로 조회합니다.
 
 
 
 ## 사용법
+
+새 대화와 빈 대화에서는 수동 `inbox`를 사용하세요. 자동 턴은 기록이 있는 대화를 다시 열고 현재 창의 키가 확인된 경우에 시작합니다. `/mayhem send`로 수신자를 고르거나 `/mayhem select`로 현재 목록에서 선택할 수 있습니다. `/mayhem connections`는 현재 턴, 세션, Gateway의 접속 정보를 구분해 보여 줍니다.
 
 `mayhem` 대화 도구는 다음 동작을 지원합니다.
 

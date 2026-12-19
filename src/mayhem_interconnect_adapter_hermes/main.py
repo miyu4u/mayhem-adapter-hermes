@@ -127,9 +127,10 @@ def register(ctx):
             pass
     gateway = create_gateway(home, scope, introduction, client,
                              machine_name=setting("machine_name", "MAYHEM_MACHINE_NAME"))
-    tools = HermesToolsSurface(partial(gateway.submit, "tools"))
+    tools = HermesToolsSurface(partial(gateway.submit, "tools"), ctx=ctx, remember_cwd=gateway.host_state.remember_cwd)
     ink = create_ink_surface(gateway, ctx)
     discord_route = ctx.get_config("discord_route", None)
+    discord = None
     if discord_route is not None:
         from .surface.discord.surface import discord_settings
 
@@ -139,15 +140,38 @@ def register(ctx):
             register_discord_chat(ctx, discord, gateway, tools)
     else:
         ink.register(ctx)
+
+    # Hermes checks the manifest against registration even without a configured route.
+    def observe(**kwargs):
+        if discord is not None and client:
+            discord.turns.observe(**kwargs)
+
+    def admit(**kwargs):
+        if discord is not None and client:
+            discord.turns.admit(**kwargs)
+
+    def reset(**kwargs):
+        if discord is not None:
+            discord.reset(**kwargs)
+
+    ctx.register_hook("pre_gateway_dispatch", observe)
+    ctx.register_hook("post_gateway_admission", admit)
+    ctx.register_hook("on_session_reset", reset)
+
     if client and ctx.get_config("auto_receive", True) is True:
         _configure_receive(ctx, gateway, ink)
-    if client:
-        def opened(session_id=None, platform=None, **_kwargs):
-            if platform == "tui" and nonblank(session_id):
-                from gateway.session_context import bound_session_key
+    def opened(session_id=None, platform=None, reason=None, **_kwargs):
+        if platform != "tui" or not nonblank(session_id):
+            return
+        from gateway.session_context import bound_session_key
 
-                gateway.open_ink(session_id, bound_session_key())
+        key = bound_session_key() or None
+        if discord is None:
+            ink.opened(session_id, key)
+        if client:
+            gateway.open_ink(session_id, key, resume=reason == "resume")
 
+    if client or discord is None:
         ctx.register_hook("on_session_open", opened)
     if discord_route is not None:
         if client:

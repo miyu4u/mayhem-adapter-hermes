@@ -89,6 +89,28 @@ class DiscordAdmissionTests(unittest.TestCase):
         self.turns.begin("native", "replayed-admission")
         self.assertFalse(self.turns.permits("native", "replayed-admission"))
 
+    def test_reverse_turn_order_keeps_author_and_message_paired(self):
+        first, foreign, last = range(self.first_id, self.first_id + 3)
+        self.observe(first)
+        with patch.object(self.user, 'id', self.user.id + 1):
+            self.observe(foreign)
+        self.observe(last)
+        self.assertEqual(self.turns.ingress, {str(first), str(last)})
+        for message in (first, foreign, last):
+            self.admit(message)
+        self.assertEqual(self.turns.admissions, {('key', str(first)), ('key', str(last))})
+
+        self.env['MESSAGE_ID'] = str(foreign)
+        self.turns.begin('native', 'foreign')
+        self.assertFalse(self.turns.permits('native', 'foreign'))
+        self.env['MESSAGE_ID'] = str(last)
+        self.turns.begin('native', 'last')
+        self.assertTrue(self.turns.permits('native', 'last'))
+        self.env['MESSAGE_ID'] = str(first)
+        self.assertFalse(self.turns.permits('native', 'last'))
+        self.turns.end('native', 'last')
+        self.assert_first_message_starts_one_turn()
+
     def test_retiring_the_route_clears_ingress_and_admission(self):
         self.observe(self.first_id)
         self.admit(self.first_id)

@@ -1,8 +1,20 @@
 """Presentation of Mayhem peer messages and reply routes on Hermes surfaces."""
 
 import json
+import os
 import unicodedata
 from typing import TypeGuard
+
+
+def normalized_cwd(cwd):
+    if not nonblank(cwd):
+        return None
+    if os.path.isabs(cwd):
+        try:
+            return os.path.realpath(cwd, strict=True)
+        except (OSError, ValueError):
+            pass  # Keep the spelling of an inaccessible directory.
+    return cwd
 
 
 def _text(value):

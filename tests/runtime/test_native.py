@@ -150,6 +150,22 @@ class ScriptedMcp(BaseHTTPRequestHandler):
 
 
 class HermesNativeTests(unittest.TestCase):
+    def test_plugin_doctor_without_profile_settings(self):
+        python = os.getenv("MAYHEM_TEST_HERMES_PYTHON")
+        source = os.getenv("MAYHEM_TEST_HERMES_SOURCE")
+        if not (python and source):
+            self.skipTest("set MAYHEM_TEST_HERMES_SOURCE and MAYHEM_TEST_HERMES_PYTHON")
+        self.assertFalse(os.path.lexists(Path(source) / ".env"), "Hermes source dotenv would defeat isolation")
+        with TemporaryDirectory() as temp:
+            run = subprocess.run(
+                [python, "-B", "-m", "hermes_cli.main", "plugins", "doctor", "--ci", str(SOURCE)],
+                cwd=temp, env={"PATH": os.defpath, "HOME": temp, "HERMES_HOME": str(Path(temp) / ".hermes"),
+                               "PYTHONPATH": source, "HERMES_DISABLE_LAZY_INSTALLS": "1"},
+                text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertNotIn("WARN:", run.stdout + run.stderr)
+
     @unittest.skipUnless(sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").is_file(),
                          "requires macOS sandbox-exec")
     def test_scoped_loader_and_explicit_inbox_persistence(self):

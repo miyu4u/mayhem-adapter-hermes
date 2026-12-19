@@ -62,7 +62,8 @@ class Delivery:
             self._reconcile(lane, context)
         else:
             self.discord.verify_owner(lane)
-        if not lane.key or lane.pagination_stopped or not self._live(lane):
+        route = self._route(lane)
+        if not lane.key or lane.pagination_stopped or route is None or route.deliver is None:
             return None
         page = receiver.fetch(lane, lambda: self.service.prepare_inbox_wait(context, receiver.wait_ms),
                               lambda cursor: self.service.read_inbox(context, cursor))

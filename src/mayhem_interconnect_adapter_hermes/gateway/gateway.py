@@ -82,19 +82,20 @@ class MayhemAdapterGateway:
         if self.registry.resolve(route) is None:
             raise CallError("ink_route_required")
         native, key = route.native, route.target
-        deliver = self.ink_deliver if self.receiver and _CONTEXT_CAPABILITY in binding.capabilities else None
+        eligible = key and self.receiver and (route.resume or not self.ink_delivery.start_turn)
+        deliver = self.ink_deliver if eligible and _CONTEXT_CAPABILITY in binding.capabilities else None
         active = self.registry.open("ink", key, native, binding=_generation(binding),
-                                    owner=route.owner, deliver=deliver, expected=route)
+                                    owner=route.owner, resume=route.resume, deliver=deliver, expected=route)
         if active is None:
             raise CallError("ink_route_required")
-        reader = self.receiver if deliver else self.presence if self.receiver is None else None
+        reader = self.receiver or self.presence
         if reader is not None:
             if previous is not None:
-                if not reader.restore(previous, binding, presence_only=not deliver, route=active):
+                if not reader.restore(previous, binding, presence_only=self.receiver is None, route=active):
                     return None
-            elif deliver:
+            elif self.receiver is not None:
                 reader.start(native, key, binding, route=active)
-            elif self.receiver is None:
+            else:
                 reader.start_identity(native, key, binding, route=active)
         return active
 
@@ -220,16 +221,17 @@ class MayhemAdapterGateway:
         rows.extend(("incoming", rid, category(rid)) for rid in sorted(ids))
         return rows
 
-    def open_ink(self, session_id, route):
-        if not _text(session_id) or not _text(route) or not self.configured:
+    def open_ink(self, session_id, route, *, resume=True):
+        route = route if _text(route) else None
+        if not _text(session_id) or not self.configured:
             return
         with self.route_events:
             if self.unloaded:
                 return
             previous = self.registry.for_target("ink", route)
             current = self.registry.for_native("ink", session_id)
-            if current is None or current.target != route:
-                current = self.registry.open("ink", route, session_id, owner=object())
+            if current is None or current.target != route or current.resume != resume:
+                current = self.registry.open("ink", route, session_id, owner=object(), resume=resume)
             reader = self.receiver or self.presence
             if reader is not None and previous is not None and previous.native != session_id:
                 reader.cancel_recovery(native=previous.native)
@@ -294,10 +296,14 @@ class MayhemAdapterGateway:
             else:
                 result = self.service.conversation(action, args, context)
             if action == "inbox":
-                if self.receive_notice:
+                route = self.registry.for_native("ink", session_id)
+                if route and not route.deliver:
+                    result = {**result, "receive_notice": "Automatic delivery unavailable. Use mayhem inbox."}
+                elif self.receive_notice:
                     result = {**result, "receive_notice": self.receive_notice}
                 if not delegated_manual:
                     self.manual_receipts.queue(session_id, tool_call_id, binding, result)
+                    self.host_state.record_questions(session_id, binding.session_id, result.get("items"))
             return MayhemResult(result)
         except CallError as error:
             if not delegated_manual:
@@ -326,8 +332,10 @@ class MayhemAdapterGateway:
                 if reference.binding is not None and identity != reference.binding:
                     return MayhemResult.failed("binding_changed")
                 if request.action == "history":
-                    return MayhemResult(self.question_history(binding, self.host_state.incoming_requests(native),
-                                                              self.ink_delivery, native))
+                    incoming = self.host_state.incoming_requests(native, binding.session_id)
+                    # Missing legacy evidence must not hide questions recorded by the adapter.
+                    delivery = self.ink_delivery or (self.host_state if incoming is None else None)
+                    return MayhemResult(self.question_history(binding, incoming, delivery, native))
                 context = binding.context(self.scope)
                 if request.action != "send":
                     page = self.service.conversation(request.action, request.args, context)
@@ -490,7 +498,7 @@ class MayhemAdapterGateway:
         except (BindingError, OSError, ValueError, TypeError, RecursionError):
             return MayhemResult.failed("mayhem_binding_unavailable")
 
-    def begin(self, session_id=None):
+    def begin(self, session_id=None, **_kwargs):
         if not self.configured or not _text(session_id):
             return
         try:
@@ -507,18 +515,18 @@ class MayhemAdapterGateway:
         except (CallError, BindingError, OSError, ValueError):
             pass
 
-    def before_model(self, session_id=None):
+    def before_model(self, session_id=None, **_kwargs):
         self.begin(session_id)
         if _text(session_id):
             self.manual_receipts.reconcile(session_id)
             if self.receiver is not None and self.ink_delivery is not None:
                 return self.receiver.context(session_id, self.ink_delivery.context)
 
-    def end_turn(self, session_id=None):
+    def end_turn(self, session_id=None, **_kwargs):
         if _text(session_id):
             self.manual_receipts.reconcile(session_id)
 
-    def finalize(self, session_id=None):
+    def finalize(self, session_id=None, **_kwargs):
         if not self.configured or not _text(session_id):
             return
         with self.route_events:

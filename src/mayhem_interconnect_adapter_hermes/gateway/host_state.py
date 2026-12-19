@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from ..binding import BindingError, private_state_path, read_private_json, save_private_json
 from ..connector.adapter.interface import CallError
-from ..display import nonblank
+from ..display import nonblank, normalized_cwd
 from ..inbox import _unique_object, observe_inbox, topic_read_evidence
 from ..surface.discord.contracts import ROUTE_IDS
 
@@ -91,13 +91,13 @@ class _ReceiveJournal:
                     and not db.execute(self._claimed, (lane.binding.session_id, delivery)).fetchone()}
 
     @staticmethod
-    def _question(db, lane, item):
+    def _question(db, native, logical, item):
         payload = item.get("payload")
         if (isinstance(payload, dict) and payload.get("kind") == "rpc.request"
                 and payload.get("operation") == "conversation.ask" and nonblank(payload.get("request_id"))
                 and isinstance(payload.get("payload"), str)):
             db.execute("INSERT OR IGNORE INTO question VALUES(?,?,?)",
-                       (lane.native, lane.binding.session_id, payload["request_id"]))
+                       (native, logical, payload["request_id"]))
 
     def request_ids(self, native, logical):
         if not self.path.exists():
@@ -145,7 +145,7 @@ class DiscordStateStore(_ReceiveJournal):
             first = db.execute("INSERT OR IGNORE INTO post(logical,delivery) VALUES(?,?)",
                                (lane.binding.session_id, item["delivery_id"])).rowcount
             if first:
-                self._question(db, lane, item)
+                self._question(db, lane.native, lane.binding.session_id, item)
             return bool(first)
 
     def record_post(self, logical, delivery, message_id, verified):
@@ -204,26 +204,105 @@ class HostStateStore(_ReceiveJournal):
         except sqlite3.Error as error:
             raise OSError("native transcript unavailable") from error
 
+    @contextmanager
+    def _reader(self):
+        from persistence import PersistenceError
+        from persistence_assembly import open_persistence_reader
+
+        if (self.home / "state.db").is_symlink():
+            raise ValueError("invalid Hermes database")
+        try:
+            with open_persistence_reader(self.home, patience_s=.25) as reader:
+                yield reader
+        except (PersistenceError, sqlite3.Error) as error:
+            raise OSError("native transcript unavailable") from error
+
+    def _cwd_path(self, native):
+        return private_state_path(self.home / "mayhem" / "bindings", self.scope, native, ".cwd.json")
+
+    def remember_cwd(self, native, cwd):
+        cwd = normalized_cwd(cwd)
+        if cwd:
+            # A live turn may already have moved ahead of the persisted session.
+            self._cache_cwd(native, cwd, self._stored_cwd(native))
+
+    def _cache_cwd(self, native, cwd, stored):
+        try:
+            save_private_json(self._cwd_path(native), {"cwd": cwd, "stored": stored})
+        except (BindingError, OSError):
+            pass  # A failed cache write must not block discovery.
+
     def cwd(self, native):
-        """Read this session's persisted cwd, never the current process's cwd."""
+        try:
+            known = read_private_json(self._cwd_path(native))
+        except (BindingError, OSError):
+            known = None
+        # Old caches contain just the path, with no baseline for a live override.
+        cached = normalized_cwd(known.get("cwd") if isinstance(known, dict) else known)
+        stored = self._stored_cwd(native)
+        if not stored:
+            return cached
+        if cached and isinstance(known, dict) and known.get("stored") == stored:
+            return cached
+        self._cache_cwd(native, stored, stored)
+        return stored
+
+    def _stored_cwd(self, native):
         if not (self.home / "state.db").is_file():
             return None
         try:
-            with self._transcript() as host:
-                row = host.execute("SELECT cwd FROM sessions WHERE id=?", (native,)).fetchone()
+            with self._reader() as reader:
+                row = reader.sessions.get(native)
+                return normalized_cwd(row.cwd) if row else None
         except (OSError, ValueError):
             return None
-        if not row or not nonblank(row[0]):
-            return None
-        cwd = row[0]
-        if os.path.isabs(cwd):
-            try:
-                return os.path.realpath(cwd, strict=True)
-            except (OSError, ValueError):
-                pass  # An inaccessible directory retains its recorded spelling.
-        return cwd
 
-    def incoming_requests(self, native):
+    def record_questions(self, native, logical, items):
+        if not isinstance(items, list):
+            return
+        with self.journal() as db, db:
+            for item in items:
+                if (isinstance(item, dict) and nonblank(item.get("delivery_id"))
+                        and item.get("recipient_session_id", logical) == logical):
+                    self._question(db, native, logical, item)
+
+    def incoming_requests(self, native, logical):
+        """Import addressed requests once per binding; keep unaddressed history with its first owner."""
+        with self.journal() as db, db:
+            # The original native-only marker identifies the owner of pre-recipient rows.
+            db.execute("CREATE TABLE IF NOT EXISTS history_import (native TEXT PRIMARY KEY, logical TEXT NOT NULL)")
+            db.execute("""CREATE TABLE IF NOT EXISTS history_import_session (
+                native TEXT NOT NULL, logical TEXT NOT NULL, PRIMARY KEY(native,logical))""")
+            # The original per-session pass only corrected the first owner's rows.
+            db.execute("""CREATE TABLE IF NOT EXISTS history_import_session_v2 (
+                native TEXT NOT NULL, logical TEXT NOT NULL, PRIMARY KEY(native,logical))""")
+            if not db.execute("SELECT 1 FROM history_import_session_v2 WHERE native=? AND logical=?",
+                              (native, logical)).fetchone():
+                legacy = self._legacy_requests(native)
+                if legacy is None:
+                    if not db.execute("""SELECT 1 FROM history_import WHERE native=?1 AND logical=?2
+                                         UNION ALL SELECT 1 FROM history_import_session
+                                         WHERE native=?1 AND logical=?2""", (native, logical)).fetchone():
+                        return self.request_ids(native, logical) or None
+                elif db.execute("INSERT OR IGNORE INTO history_import_session_v2 VALUES(?,?)", (native, logical)).rowcount:
+                    db.execute("INSERT OR IGNORE INTO history_import VALUES(?,?)", (native, logical))
+                    owner = db.execute("SELECT logical FROM history_import WHERE native=?", (native,)).fetchone()[0]
+                    # Only an unambiguous recipient can displace existing owners.
+                    db.execute("CREATE INDEX IF NOT EXISTS question_request ON question(native,request_id)")
+                    db.executemany("DELETE FROM question WHERE native=? AND request_id=? AND logical<>?",
+                                   ((native, rid, next(iter(targets))) for rid, targets in legacy.items()
+                                    if len(targets) == 1))
+                    # An unaddressed transcript cannot override or extend existing ownership.
+                    owned = {row[0] for row in db.execute(
+                        "SELECT request_id FROM question WHERE native=?", (native,))}
+                    # The transcript may go offline before another recipient opens history.
+                    db.executemany("INSERT OR IGNORE INTO question VALUES(?,?,?)",
+                                   ((native, next(iter(targets), owner), rid)
+                                    for rid, targets in sorted(legacy.items())
+                                    if len(targets) == 1 or (not targets and rid not in owned)))
+        return self.request_ids(native, logical)
+
+    def _legacy_requests(self, native):
         """Only count inbox results correlated to an explicit assistant tool call."""
         if not (self.home / "state.db").is_file():
             return None
@@ -236,7 +315,7 @@ class HostStateStore(_ReceiveJournal):
                     AND m.tool_call_id IS NOT NULL ORDER BY m.id""", (native,)).fetchall()
         except (OSError, ValueError):
             return None
-        ids = set()
+        recipients = {}
         for call_id, content, calls in rows:
             try:
                 calls = json.loads(calls, object_pairs_hook=_unique_object)
@@ -260,16 +339,25 @@ class HostStateStore(_ReceiveJournal):
                     payload = item.get("payload")
                     if (isinstance(payload, dict) and payload.get("kind") == "rpc.request"
                             and payload.get("operation") == "conversation.ask" and nonblank(payload.get("request_id"))):
-                        ids.add(payload["request_id"])
+                        recipient = item.get("recipient_session_id")
+                        if "recipient_session_id" in item and not nonblank(recipient):
+                            continue
+                        targets = recipients.setdefault(payload["request_id"], set())
+                        if recipient is not None:
+                            targets.add(recipient)
             except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 continue
-        return sorted(ids)
+        return recipients
 
     def _floor(self, native):
         if not os.path.lexists(self.home / "state.db"):
             return 0
-        with self._transcript() as host:
-            return host.execute("SELECT coalesce(max(id),0) FROM messages WHERE session_id=?", (native,)).fetchone()[0]
+        from persistence.conversation.messages import TranscriptRead, TranscriptView
+
+        with self._reader() as reader:
+            request = TranscriptRead(view=TranscriptView.ALL, include_lineage=False, latest=True, limit=1)
+            rows = reader.messages.read_transcript(native, request)
+            return int(rows[0].id) if rows else 0
 
     def claim_auto(self, lane, item, kind, text):
         logical, delivery = lane.binding.session_id, item["delivery_id"]
@@ -282,7 +370,7 @@ class HostStateStore(_ReceiveJournal):
                                "VALUES(?,?,?,?,?,?)", (logical, delivery, lane.native, kind, text,
                                                        self._floor(lane.native))).rowcount
             if first:
-                self._question(db, lane, item)
+                self._question(db, lane.native, lane.binding.session_id, item)
             return bool(first)
 
     def manual_only(self, logical, delivery):
@@ -320,7 +408,7 @@ class HostStateStore(_ReceiveJournal):
                     WHERE intent.kind='manual_only' AND intent.native=excluded.native""",
                                    (logical, d, native, floor, call_id)).rowcount
                 if first:
-                    self._question(db, lane, item)
+                    self._question(db, lane.native, lane.binding.session_id, item)
                     kept.append(item)
                 else:
                     held |= db.execute("SELECT done=0 FROM intent WHERE logical=? AND delivery=?",
@@ -333,13 +421,21 @@ class HostStateStore(_ReceiveJournal):
 
     @staticmethod
     def _card(host, row):
-        found = host.execute("""SELECT id FROM messages WHERE session_id=? AND role='user' AND id>?
+        found = host.execute("""SELECT id, display_metadata FROM messages WHERE session_id=? AND role='user' AND id>?
             AND display_kind='plugin_card' AND json_valid(display_metadata) AND
             json_extract(display_metadata,'$.plugin_card.plugin_id')='mayhem' AND
             json_extract(display_metadata,'$.plugin_card.card_id')=? AND
             json_extract(display_metadata,'$.display_text')=? LIMIT 2""",
                              (row["native"], row["floor"], row["delivery"], row["body"])).fetchall()
-        return found[0][0] if len(found) == 1 else None
+        if len(found) != 1:
+            return None
+        # SQLite's json_extract accepts the first occurrence of a duplicate key.
+        card_id, metadata = found[0]
+        try:
+            json.loads(metadata, object_pairs_hook=_unique_object)
+        except (TypeError, ValueError, RecursionError):
+            return None
+        return card_id
 
     def offer_context(self, lane):
         parts = []

@@ -34,7 +34,7 @@ MARKER = "first-native-fixture-message"
 
 
 class DropFirstAck(Observer):
-    """Drop only the first successful Core ACK response, after Core commits it."""
+    """Drop the first successful context ACK, not the preceding manual inbox receipt."""
 
     def __init__(self, lab):
         port = urlsplit(lab.url).port
@@ -50,7 +50,8 @@ class DropFirstAck(Observer):
         arguments = (request.get("params") or {}).get("arguments") or {}
         result = response.get("result") or {}
         body = result.get("structuredContent") or {}
-        if arguments.get("action") == "messages.ack" and not result.get("isError") and body.get("delivery_id"):
+        if (arguments.get("action") == "messages.ack" and arguments["args"]["stage"] == "context_enqueued"
+                and not result.get("isError") and body.get("delivery_id")):
             with self.lock:
                 self.acks.append((arguments["args"], arguments["context"]))
                 self.local.drop = len(self.acks) == 1
@@ -140,7 +141,7 @@ class FirstNative(unittest.TestCase):
             wait_for(lambda: delivery() == "CONTEXT_ENQUEUED", "user turn context receipt")
             self.assertEqual(cards(), [first])
 
-    def test_zero_dialogue_core_delivery(self):
+    def test_manual_first_delivery_then_automatic_delivery_after_resume(self):
         os.environ.setdefault("MAYHEM_BIN_DIR", str(core_build_dir(E2E)))
         lab = Lab(102)
         with lab.resources:
@@ -173,6 +174,21 @@ class FirstNative(unittest.TestCase):
                     with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
                         self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE session_id=?",
                                                     (target.session_id,)).fetchone()[0], 0)
+                first = sender.call("send", {"recipient_session_id": logical, "text": "before-resume"},
+                                    key="manual-before-resume")
+                call_id = wire.arm("hermes", "inbox", {})
+                target.prompt("Read my Mayhem inbox.")
+                inbox = wire.result("hermes", call_id)
+                self.assertEqual([(item["delivery_id"], item["payload"]) for item in inbox["items"]],
+                                 [(first["delivery_id"], "before-resume")])
+                self.assertIn("inbox", inbox["receive_notice"])
+                with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE session_id=? "
+                                                "AND display_kind='internal_notification'",
+                                                (target.session_id,)).fetchone()[0], 0)
+                prior_requests = len(wire.requests("hermes"))
+                wire.arm("hermes")
+                target.reopen()
                 result = sender.call("send", {"recipient_session_id": logical, "text": MARKER}, key="first-native-send")
                 again = sender.call("send", {"recipient_session_id": logical, "text": MARKER}, key="first-native-send")
                 self.assertEqual(result["message_id"], again["message_id"])
@@ -184,7 +200,7 @@ class FirstNative(unittest.TestCase):
                     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
                         return conn.execute("SELECT id,role,content,api_content,display_kind FROM messages WHERE session_id=? AND (instr(coalesce(content,''),?)>0 OR instr(coalesce(api_content,''),?)>0)", (target.session_id, MARKER, MARKER)).fetchall()
                 rows = wait_for(native_rows, "native persisted message")
-                wait_for(lambda: wire.requests("hermes"), "first provider request")
+                wait_for(lambda: wire.requests("hermes")[prior_requests:], "resumed provider request")
                 time.sleep(2)
                 self.assertEqual(native_rows(), rows)
                 self.assertEqual(len(rows), 1)
@@ -194,7 +210,7 @@ class FirstNative(unittest.TestCase):
                                  + json.dumps(result["delivery_id"])
                                  + "):\nPeer message:\n"
                                  + MARKER)
-                requests = wire.requests("hermes")
+                requests = wire.requests("hermes")[prior_requests:]
                 self.assertEqual(len(requests), 1)
                 self.assertEqual(json.dumps(requests[0]).count(MARKER), 1)
                 self.assertEqual(sum(content in m.get("content", "") for m in requests[0]["messages"]
@@ -227,7 +243,7 @@ class FirstNative(unittest.TestCase):
                 target.reopen()
                 time.sleep(2)
                 self.assertEqual(native_rows(), rows)
-                self.assertEqual(len(wire.requests("hermes")), 1)
+                self.assertEqual(len(wire.requests("hermes")), prior_requests + 1)
                 self.assertEqual(len(observer.acks), 2)
                 history_after = lab.db.execute("SELECT receipt_history FROM deliveries WHERE delivery_key=?",
                                                (result["delivery_id"],)).fetchone()[0]
@@ -290,7 +306,7 @@ class FirstNative(unittest.TestCase):
                     inbox = provider.result("hermes", call_id)
                     self.assertEqual([(i["delivery_id"], i["payload"]) for i in inbox["items"]],
                                      [(delivery["delivery_id"], "manual-" + session)])
-                self.assertEqual(len(wire.requests("hermes")), 1)
+                self.assertEqual(len(wire.requests("hermes")), prior_requests + 1)
                 print("native-first", "version", target.version, "native", target.session_id,
                       "logical", logical, "row", row_id, "role", role, "display", display_kind,
                       "message", result["message_id"], "delivery", result["delivery_id"],

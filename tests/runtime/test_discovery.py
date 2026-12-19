@@ -1,7 +1,7 @@
 import json
 from contextlib import closing
 from functools import partial
-import sqlite3
+from hermes_state import SessionDB
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -234,9 +234,8 @@ class DiscoveryTests(unittest.TestCase):
             alias = home / "alias"
             physical.mkdir()
             alias.symlink_to(physical, target_is_directory=True)
-            with closing(sqlite3.connect(home / "state.db")) as db, db:
-                db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT)")
-                db.execute("INSERT INTO sessions VALUES (?, ?)", ("native", str(alias)))
+            with closing(SessionDB(db_path=home / "state.db")) as db:
+                db.create_session("native", "cli", cwd=str(alias))
             client = Client()
             adapter = create_gateway(home, {"workspace": "w", "profile": "p"}, "intro", client)
             HermesToolsSurface(partial(adapter.submit, "tools")).handle({"action": "list-cwd", "args": {}}, session_id="native")
@@ -248,10 +247,9 @@ class DiscoveryTests(unittest.TestCase):
     def test_exact_persisted_native_cwd_and_absent_row(self):
         with TemporaryDirectory() as temp:
             home = Path(temp)
-            with closing(sqlite3.connect(home / "state.db")) as db, db:
-                db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT)")
-                db.executemany("INSERT INTO sessions VALUES (?, ?)",
-                               [("native", "/path with spaces"), ("other", "/wrong")])
+            with closing(SessionDB(db_path=home / "state.db")) as db:
+                db.create_session("native", "cli", cwd="/path with spaces")
+                db.create_session("other", "cli", cwd="/wrong")
             client = Client()
             adapter = create_gateway(home, {"workspace": "w", "profile": "p"}, "intro", client)
             HermesToolsSurface(partial(adapter.submit, "tools")).handle({"action": "list-cwd", "args": {}}, session_id="native")

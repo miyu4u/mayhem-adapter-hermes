@@ -10,13 +10,27 @@ Place isolated component tests in `tests/unit/`. These tests use Python 3.11 or 
 PYTHONPATH=src python3 -B -m unittest discover -s tests/unit -v
 ```
 
+## Plugin checks
+
+Run these checks against the installable package, not the repository root:
+
+```sh
+hermes plugins doctor --ci src/mayhem_interconnect_adapter_hermes
+hermes plugins validate src/mayhem_interconnect_adapter_hermes
+```
+
+Doctor should report no errors or warnings without a configured Discord route. The runtime tests also check warnings, which `--ci` alone does not reject.
+
+On Hermes 1.0.7, `validate` flags private imports for isolation detection and `bound_session_key()`. Recheck these when upgrading Hermes. The adapter needs the current context's route without the environment fallback used by `session_key()`. Use `plugins.isolation: in_process` for automatic Ink routing and the native Discord client. Discord profiles require the Hermes `discord` extra.
+
 ## Runtime tests
 
-Set the source and interpreter paths to enable installed-host checks. For a managed installation, find the Hermes virtual environment at `packages.venv.environment` in its `facts.json` and use `<environment>/bin/python` so Python loads that environment's dependencies.
+Use a dedicated Hermes test environment with the `discord` extra. The provider wire tests also require `jsonschema` for Draft 2020-12 validation; it is not a plugin runtime dependency. For a managed installation, find the Hermes virtual environment at `packages.venv.environment` in its `facts.json`.
 
 ```sh
 export MAYHEM_TEST_HERMES_SOURCE=/path/to/hermes/source
 export MAYHEM_TEST_HERMES_PYTHON=/path/to/hermes/venv/bin/python
+uv pip install --python "$MAYHEM_TEST_HERMES_PYTHON" 'jsonschema>=4.18,<5'
 PYTHONPATH="src:$MAYHEM_TEST_HERMES_SOURCE" "$MAYHEM_TEST_HERMES_PYTHON" -B -m unittest discover -s tests/runtime -v
 ```
 

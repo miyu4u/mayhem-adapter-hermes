@@ -13,6 +13,43 @@ from mayhem_interconnect_adapter_hermes.surface.hermes_tools import HermesToolsS
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_topic_ack_rechecks_saved_read_after_response_loss(self):
+        from hermes_state import SessionDB
+        from mayhem_interconnect_adapter_hermes.binding import Binding
+
+        home = Path(self.enterContext(TemporaryDirectory()))
+        scope = {'workspace': 'w', 'profile': 'p'}
+        args = {'subscription_id': 's', 'delivery_id': 'd'}
+        attempts = []
+
+        def operation(action, submitted, context):
+            attempts.append((action, submitted))
+            if len(attempts) == 1:
+                raise CallError('mcp_response_unavailable')
+            return {'delivery_id': 'd'}
+
+        def reopen():
+            gateway = create_gateway(home, scope, 'role', object())
+            self.addCleanup(gateway.unload)
+            gateway._bound = lambda native: Binding('logical', 1, scope)
+            gateway.service.operation = operation
+            return gateway
+
+        with closing(SessionDB(db_path=home / 'state.db')) as db:
+            db.create_session('n', 'tui')
+            request = {'action': 'topics.read', 'args': {'subscription_id': 's'}}
+            calls = [{'id': 'c', 'function': {'name': 'mayhem_topics', 'arguments': json.dumps(request)}}]
+            db.append_message('n', 'assistant', '', tool_calls=calls)
+            reopen()._bound_ops('topics.ack', args, 'n')
+            self.assertEqual(attempts, [])
+            row = db.append_message('n', 'tool', '{"items":[{"delivery_id":"d"}]}',
+                                    tool_name='mayhem_topics', tool_call_id='c')
+        reopen()._bound_ops('topics.ack', args, 'n')
+        reopen()._bound_ops('topics.ack', args, 'n')
+        evidence = {'source': 'hermes:state.db:tool-result:v1', 'native_session_id': 'n',
+                    'tool_call_id': 'c', 'native_row_id': str(row)}
+        self.assertEqual(attempts, [('topics.ack', {**args, 'evidence': evidence})] * 2)
+
     def test_manual_inbox_retries_only_the_persisted_witness_until_core_confirms(self):
         home = Path(self.enterContext(TemporaryDirectory()))
         scope = {"workspace": "w", "profile": "p"}

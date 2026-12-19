@@ -6,7 +6,7 @@ This Hermes Agent plugin connects Hermes sessions to Mayhem Core over MCP. Use i
 
 ## Compatibility
 
-Use this adapter with the companion Mayhem Core release. The [plugin manifest](src/mayhem_interconnect_adapter_hermes/plugin.yaml) declares Hermes Agent **0.23.5** as the minimum. Hermes Agent **0.23.6** is the tested version for this release candidate, including the Discord integration.
+Use this adapter with the companion Mayhem Core release. The [plugin manifest](src/mayhem_interconnect_adapter_hermes/plugin.yaml) declares Hermes Agent **0.23.5** as the minimum. The plugin and Discord integration have been tested with Hermes Agent **1.0.7**. Install the Hermes `discord` extra for Discord profiles. See [plugin checks](docs/testing.md#plugin-checks) for upgrade verification.
 
 ## Manual installation
 
@@ -44,7 +44,7 @@ Place adapter settings under `plugins.entries.mayhem.settings`. A Mayhem profile
 | `introduction` | Empty; optional text shown when peers discover a newly registered session. | `MAYHEM_INTRODUCTION` |
 | `machine_name` | Empty; optional machine label for discovery. | `MAYHEM_MACHINE_NAME` |
 | `auto_receive` | `true`; automatically receive in open Ink conversations. Set `false` for manual inbox reads. | — |
-| `start_turn` | `true`; start a turn for an automatically received Ink message when Hermes injection is enabled. Set `false` for cards. | — |
+| `start_turn` | `true`; start a turn in a resumed Ink conversation with history when Hermes injection is enabled. Set `false` for cards. | — |
 | `poll_mode` | `fixed`; use `adaptive` for adaptive polling. | — |
 | `poll_wait_ms` | `0`; Core inbox wait budget in milliseconds. | — |
 | `discord_route` | Unset; see Discord for the five required fields. | — |
@@ -54,7 +54,7 @@ The installation example enables the Hermes entry-level `plugins.entries.mayhem.
 ## Two-session quickstart
 
 1. Open two separate Ink conversations, A and B, configured for the same Mayhem workspace and profile. Give the conversations different introductions or working directories so you can identify each one.
-2. In A, run `/mayhem list`, identify B, and run `/mayhem send <session_id> Please summarize our current task`. B receives the message and starts a turn with the example configuration.
+2. In B, reopen an Ink conversation with history. In A, run `/mayhem list`, identify B, and run `/mayhem send <session_id> Please summarize our current task`. B receives the message and starts a turn with the example configuration.
 3. In A, ask Hermes to call the `mayhem` tool with action `ask` and the session ID for B. In B, ask Hermes to reply to the Mayhem question. In A, ask Hermes to check the returned request ID with the `status` action. In manual mode, ask B to read its Mayhem inbox first.
 
 ## Usage
@@ -72,7 +72,7 @@ The `mayhem` conversation tool supports these common actions:
 
 ### Receiving messages in Ink
 
-An open Ink conversation receives automatically by default. Messages that arrive during a turn can wait for host admission; waiting time and the number of pending deliveries do not expire them in the adapter. Core session state controls expiry. A transient heartbeat failure keeps the current binding; Core-declared expiry triggers recovery of the existing logical session. The current incarnation fences older processes. Use the `inbox` action to inspect waiting messages manually.
+A new or empty Ink conversation can receive through the manual inbox. Automatic turns require reopening the conversation with history and a live session key. Use /mayhem send to pick a recipient, /mayhem select to choose from the current page, and /mayhem connections for connection counts. Messages that arrive during a turn can wait for host admission; waiting time and the number of pending deliveries do not expire them in the adapter. Core session state controls expiry. A transient heartbeat failure keeps the current binding; Core-declared expiry triggers recovery of the existing logical session. The current incarnation fences older processes. Use the `inbox` action to inspect waiting messages manually.
 
 ### Discord
 

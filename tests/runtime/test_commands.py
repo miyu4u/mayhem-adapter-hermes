@@ -1,11 +1,11 @@
 import importlib.util
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
-from types import ModuleType
 import unittest
 from unittest.mock import patch
 
@@ -112,13 +112,9 @@ class CommandTests(unittest.TestCase):
         self.command = self.host.handler
         self.open('native', 'route')
     def open(self, session, route, platform='tui'):
-        gateway = ModuleType('gateway')
-        session_context = ModuleType('gateway.session_context')
-        session_context.bound_session_key = lambda: route
-        with patch.dict(sys.modules, {'gateway': gateway, 'gateway.session_context': session_context}):
-            self.host.hooks['on_session_open'](session_id=session, platform=platform)
-            if platform == 'tui':
-                self.adapter.gateway.open_ink(session, route)
+        if platform == 'tui':
+            self.ink.opened(session, route)
+            self.adapter.gateway.open_ink(session, route)
     def call(self, text, session='native', route='route', platform='local'):
         return self.command(text, session_id=session, session_key=route, platform=platform)
     def sends(self):
@@ -175,6 +171,95 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.sends()[0][1], {'recipient_session_id': 'p2', 'text': 'hello'})
         from uuid import UUID
         UUID(self.sends()[0][3])
+
+    def test_native_picker_matches_one_page_and_waits_for_text(self):
+        from hermes_cli.plugin_choices import bind_asker
+        from hermes_cli.plugins_context import PluginContext
+
+        self.host.ask_choice = PluginContext.ask_choice.__get__(self.host)
+        self.adapter.intro = 'shared\n@everyone\x1b'
+        pages = []
+        def pick(_, labels):
+            pages.append(labels)
+            return labels[-1]
+        with bind_asker(pick):
+            self.assertIn('Selected "p1"', self.call('send'))
+            self.assertIn('Selected "p2"', self.call('next'))
+            self.assertEqual(self.sends(), [])
+            self.assertIn('accepted', self.call('text second'))
+            self.assertIn('no active selection', self.call('text duplicate'))
+        self.assertEqual(len(pages), 2)
+        self.assertIn('p1', pages[0][0])
+        self.assertNotIn('p1', pages[1][0])
+        for unsafe in ('\n', '\x1b', '@everyone'):
+            self.assertNotIn(unsafe, pages[0][0])
+        self.assertEqual([call[1] for call in self.sends()], [{'recipient_session_id': 'p2', 'text': 'second'}])
+
+    def test_native_picker_clears_previous_recipient_on_cancel_and_unavailable_ui(self):
+        from hermes_cli.plugin_choices import bind_asker
+        from hermes_cli.plugins_context import PluginContext
+
+        self.host.ask_choice = PluginContext.ask_choice.__get__(self.host)
+        self.call('list')
+        for answer in (None, 'p2'):
+            with self.subTest(answer=answer), bind_asker(lambda *_: answer):
+                self.call('select 1')
+                self.assertIn('nothing sent', self.call('select'))
+                self.assertIn('no active selection', self.call('text stale'))
+        self.call('select 1')
+        fallback = self.call('send')
+        self.assertIn('nothing sent', fallback)
+        self.assertIn('/mayhem select N', fallback)
+        self.assertIn('no active selection', self.call('text stale'))
+        self.assertEqual(self.sends(), [])
+        self.call('select 1')
+        self.assertIn('accepted', self.call('text manual'))
+
+    def test_late_picker_reply_cannot_override_another_command_or_open(self):
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            for action in ('cancel', 'next', 'reconnect', 'reopen', 'finalize'):
+                with self.subTest(action=action):
+                    self.open('native', 'route')
+                    self.call('list')
+                    def change():
+                        if action == 'reopen':
+                            self.open('replacement', 'route')
+                            self.open('native', 'route')
+                        elif action == 'finalize':
+                            self.host.hooks['on_session_finalize'](session_id='native')
+                        else:
+                            self.call(action)
+                    def pick(*_):
+                        # A different worker must be able to finish while the picker is suspended.
+                        worker.submit(change).result(timeout=2)
+                        return 'p1'
+                    self.host.ask_choice = pick
+                    self.assertIn('expired', self.call('select'))
+                    self.call('text stale')
+        self.assertEqual(self.sends(), [])
+
+    def test_binding_replacement_during_prompt_rejects_selection(self):
+        def pick(*_):
+            self.adapter.current = Binding('logical', 2, self.adapter.scope)
+            self.adapter.gateway.open_ink('native', 'route')
+            return 'p1'
+        self.host.ask_choice = pick
+        self.assertIn('binding changed', self.call('send'))
+        self.assertIn('no active selection', self.call('text stale'))
+        self.assertEqual(self.sends(), [])
+
+    def test_keyless_opens_keep_separate_menus_and_discard_previous_route_selection(self):
+        self.call('list')
+        self.call('select 1')
+        self.open('native', None)
+        self.assertIn('no matching Ink', self.call('text stale'))
+        self.assertIn('no active selection', self.call('text stale', route=None))
+        self.open('other', None)
+        self.assertIn('p1', self.call('list', route=None))
+        self.call('select 1', route='')
+        self.assertIn('no active selection', self.call('text wrong', session='other', route=None))
+        self.assertIn('accepted', self.call('text ok', route=None))
+        self.assertEqual([call[1]['text'] for call in self.sends()], ['ok'])
 
     def test_direct_send_preserves_exact_recipient_and_body_without_discovery(self):
         body = '  hello\nworld  '
@@ -451,6 +536,63 @@ class CommandTests(unittest.TestCase):
             {'recipient_session_id': 'p1', 'text': 'first'},
             {'recipient_session_id': 'p2', 'text': 'second'},
         ])
+    def test_ink_filter_refreshes_persisted_cwd_and_keeps_it_offline(self):
+        from hermes_state import SessionDB
+
+        path = self.home / 'state.db'
+        with closing(SessionDB(db_path=path)) as db:
+            db.create_session('native', 'tui', cwd='/old')
+        self.call('list-cwd')
+        self.assertEqual(self.adapter.calls[-1][:2], ('list-cwd', {'cwd': '/old'}))
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE sessions SET cwd='/new' WHERE id='native'")
+        self.call('list-cwd')
+        self.assertEqual(self.adapter.calls[-1][:2], ('list-cwd', {'cwd': '/new'}))
+        path.rename(self.home / 'offline.db')
+        self.assertEqual(Adapter(self.home).gateway.host_state.cwd('native'), '/new')
+
+    def test_history_and_changed_folder_survive_restart_without_hermes_db(self):
+        from hermes_state import SessionDB
+
+        items = [{'delivery_id': rid, 'payload': {'kind': 'rpc.request', 'operation': 'conversation.ask',
+                  'request_id': rid, 'payload': 'question text'}} for rid in ('question', 'auto')]
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as folder:
+                profile = Path(folder)
+                changed = profile / 'changed'
+                changed.mkdir()
+                path = profile / 'state.db'
+                with closing(SessionDB(db_path=path)) as db:
+                    db.create_session('native', 'tui', cwd=str(profile))
+                    if legacy:
+                        calls = [{'id': 'c', 'function': {'name': 'mayhem', 'arguments': '{"action":"inbox"}'}}]
+                        db.append_message('native', 'assistant', '', tool_calls=calls)
+                        db.append_message('native', 'tool', json.dumps({'items': items}),
+                                          tool_name='mayhem', tool_call_id='c')
+                first = Adapter(profile)
+                store = first.gateway.host_state
+                self.assertEqual(store.cwd('native'), str(profile.resolve()))
+                store.remember_cwd('native', str(changed))
+                if not legacy:
+                    store.record_questions('native', 'logical', items)
+
+                def snapshot(adapter):
+                    gateway = adapter.gateway
+                    state = gateway.host_state
+                    self.assertEqual(state.cwd('native'), str(changed.resolve()))
+                    ids = state.incoming_requests('native', 'logical')
+                    self.assertCountEqual(ids, ['question', 'auto'])
+                    text = render_history(gateway.question_history(adapter.current, ids, None, 'native'))
+                    self.assertIn('incoming "question": pending', text)
+                    self.assertIn('incoming "auto": terminal', text)
+                    self.assertTrue(all(action == 'status' for action, *_ in adapter.calls))
+                    return text
+
+                before = snapshot(first)
+                path.rename(profile / 'offline.db')
+                self.assertEqual(snapshot(Adapter(profile)), before)
+                self.assertFalse(path.exists())
+
     def test_history_only_explicit_inbox_own_tool_rows(self):
         class Receiver:
             def request_ids(self, native, logical):

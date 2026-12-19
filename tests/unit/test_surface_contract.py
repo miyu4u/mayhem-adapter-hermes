@@ -40,14 +40,11 @@ class SurfaceContractTests(unittest.TestCase):
         handle = object()
         submit = Mock(side_effect=[MayhemResult({"items": [{"session_id": "peer"}]}, reference=binding),
                                    MayhemResult({"message_id": "M", "delivery_id": "D"})])
-        ctx = Mock()
+        ctx = Mock(spec=["register_hook", "on_unload", "register_command", "session_surface"])
         ink = InkSurface(submit, configured=lambda: True, route_handle=lambda _native, _key: handle,
                          session_cwd=Mock(return_value=None), post_card=Mock(), inject_message=Mock())
         ink.register(ctx)
-        opened = {call.args[0]: call.args[1] for call in ctx.register_hook.call_args_list}["on_session_open"]
-        context = SimpleNamespace(bound_session_key=lambda: "ink-route")
-        with patch.dict("sys.modules", {"gateway.session_context": context}):
-            opened(session_id="native", platform="tui")
+        ink.opened("native", "ink-route")
         ctx.session_surface.return_value = "tui"
         command = ctx.register_command.call_args.args[1]
         def run(raw):

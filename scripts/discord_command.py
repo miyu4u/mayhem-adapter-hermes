@@ -157,11 +157,11 @@ def main(argv=None):
     parser.add_argument("action", choices=("register", "status"),
                         help="register this guild's command, or read its registration status")
     args = parser.parse_args(argv)
-    import yaml
+    from hermes_yaml import safe_load
     from dotenv import dotenv_values
     from hermes_cli.profiles import get_active_profile_name, profile_matches_home
     home = Path(os.environ["HERMES_HOME"]).resolve(strict=True)
-    plugins = yaml.safe_load((home / "config.yaml").read_text())["plugins"]
+    plugins = safe_load((home / "config.yaml").read_text())["plugins"]
     route = plugins["entries"]["mayhem"]["settings"]["discord_route"]
     if (route["hermes_profile"] != get_active_profile_name() or not profile_matches_home(route["hermes_profile"], home)
             or "mayhem" not in plugins["enabled"] or "mayhem" in plugins.get("disabled", [])):

@@ -68,8 +68,6 @@ def register_chat(ctx, route, *, submit: Submit, tool, parse, render, is_enrolle
         request = MayhemRequest(action, args, native, call_id, DiscordChatReference(current, current, listening))
         return render(action, submit(request))
 
-    ctx.register_hook("pre_gateway_dispatch", turns.observe)
-    ctx.register_hook("post_gateway_admission", turns.admit)
     ctx.register_hook("pre_llm_call", turns.begin)
     ctx.register_hook("on_session_end", turns.end)
     ctx.register_tool("mayhem", "mayhem", tool, handle, description=tool["description"])

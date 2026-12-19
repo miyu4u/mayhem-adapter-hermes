@@ -93,8 +93,8 @@ def topic_read_evidence(home, session_id, subscription_id, delivery_id):
         with closing(sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
             # Hermes persists the assistant's possibly batched calls before their tool rows.
             # A replayed page is valid; a publish result or nested payload is not a read.
-            for row_id, call_id, calls in db.execute("""
-                SELECT m.id, m.tool_call_id, (
+            for row_id, call_id, content, calls in db.execute("""
+                SELECT m.id, m.tool_call_id, m.content, (
                     SELECT a.tool_calls FROM messages a WHERE a.session_id=m.session_id
                     AND a.role='assistant' AND a.id<m.id ORDER BY a.id DESC LIMIT 1)
                 FROM messages m WHERE m.session_id=? AND m.role='tool' AND m.tool_name='mayhem_topics'
@@ -102,6 +102,13 @@ def topic_read_evidence(home, session_id, subscription_id, delivery_id):
                      WHERE CASE WHEN type='object' THEN json_extract(value,'$.delivery_id') END=?)=1
                 ORDER BY m.id DESC""", (session_id, delivery_id)):
                 if not calls or not call_id:
+                    continue
+                try:
+                    result = json.loads(content, object_pairs_hook=_unique_object)
+                except (TypeError, ValueError, RecursionError):
+                    continue
+                if (not isinstance(result, dict) or not isinstance(result.get('items'), list)
+                        or result.get('isError') is True or 'error' in result):
                     continue
                 matches = [c for c in json.loads(calls, object_pairs_hook=_unique_object)
                            if isinstance(c, dict) and c.get("id") == call_id]

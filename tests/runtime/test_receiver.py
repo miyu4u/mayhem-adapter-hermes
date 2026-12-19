@@ -88,9 +88,9 @@ class ReceiverTests(unittest.TestCase):
         interval.start()
         self.addCleanup(interval.stop)
         self.host_path = self.home / "state.db"
-        with closing(sqlite3.connect(self.host_path)) as db:
-            db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY,session_id,role,content,api_content,"
-                       "display_kind,display_metadata,tool_name,tool_call_id)")
+        from hermes_state import SessionDB
+        with closing(SessionDB(db_path=self.host_path)) as host:
+            host.create_session("n", "tui")
         self.binding = Binding("logical", 1, SCOPE)
         self.peer = Peer()
         self.cards, self.wakes = [], []
@@ -148,7 +148,7 @@ class ReceiverTests(unittest.TestCase):
                 kind=None, metadata=None, tool=None, call=None):
         with closing(sqlite3.connect(self.host_path)) as db, db:
             return db.execute("INSERT INTO messages(session_id,role,content,api_content,display_kind,"
-                              "display_metadata,tool_name,tool_call_id) VALUES(?,?,?,?,?,?,?,?)",
+                              "display_metadata,tool_name,tool_call_id,timestamp) VALUES(?,?,?,?,?,?,?,?,0)",
                               (native, role, content, api, kind, json.dumps(metadata), tool, call)).lastrowid
 
     def card(self, *, plugin="mayhem", delivery="d-1", text=None, **kwargs):
@@ -355,8 +355,10 @@ class ReceiverTests(unittest.TestCase):
             def on_unload(self, callback):
                 self.unloads.append(callback)
 
-        constants = ModuleType("hermes_constants")
-        constants.get_hermes_home = lambda: self.home
+        import hermes_constants as constants
+        home_patch = patch.object(constants, "get_hermes_home", return_value=self.home)
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
         gateway = ModuleType("gateway")
         context = ModuleType("gateway.session_context")
         context.bound_session_key = lambda: "route"
@@ -522,6 +524,26 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(args["evidence"]["native_row_id"], str(row))
         self.assertEqual(len(self.wakes), 1)
         self.assertEqual(self.manual(reopened, "n", binding, lambda: {"items": [item]}, call_id="old")["items"], [])
+
+    def test_concurrent_pull_offers_the_saved_card_only_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        receiver = self.receiver()
+        self.assertTrue(self.called.wait(2))
+        self.card()
+        ready = Barrier(2)
+
+        def pull():
+            ready.wait(timeout=3)
+            return self.context(receiver, 'n')
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = [pool.submit(pull) for _ in range(2)]
+            offers = [call.result() for call in calls]
+        self.assertEqual(offers.count(None), 1)
+        self.assertIn(block(ITEM), next(filter(None, offers)))
+        self.assertFalse(any(action == 'messages.ack' for action, *_ in self.peer.calls))
 
     def test_card_requires_own_persisted_display_and_independent_host_sidecar(self):
         r = self.receiver()
@@ -879,6 +901,30 @@ class ReceiverTests(unittest.TestCase):
             self.manual(old, "n", self.binding, fetch, call_id="old-call")
         self.assertEqual(old.binding_failure("n", self.binding), "stale_incarnation")
         self.assertFalse(self.cards)
+
+    def test_saved_pull_retries_same_row_after_lost_response_and_restart(self):
+        def lost(args, context):
+            raise CallError('mcp_response_unavailable')
+
+        self.peer.ack = lost
+        receiver = self.receiver()
+        self.assertTrue(self.called.wait(2))
+        self.card()
+        offered = self.context(receiver, 'n')
+        row = self.message(content='typed', api='typed\n\n' + offered)
+        first = self.peer.wait('messages.ack')[0][1]
+        receiver.close()
+        self.assertEqual(first['stage'], 'context_enqueued')
+        self.assertEqual(first['evidence']['native_row_id'], str(row))
+        self.peer.calls.clear()
+        self.peer.ack = lambda args, ctx: {'delivery_id': 'd-1', 'stage': 'context_enqueued'}
+        reopened = self.receiver(binding=Binding('logical', 2, SCOPE))
+        retry = self.peer.wait('messages.ack')[0][1]
+        self.assertEqual(retry, {**first, 'evidence': {**first['evidence'], 'incarnation': 2}})
+        self.assertIsNone(self.context(reopened, 'n'))
+        self.peer.wait('inbox', 3)
+        self.assertEqual(len(self.cards), 1)
+        self.assertFalse(self.wakes)
 
     def test_restart_after_context_return_never_offers_again_without_a_proven_sidecar(self):
         r = self.receiver()

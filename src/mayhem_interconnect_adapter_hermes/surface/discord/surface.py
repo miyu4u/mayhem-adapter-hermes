@@ -68,7 +68,6 @@ class DiscordSurface:
         wire.__qualname__ = f"{wire.__qualname__}.{uuid4().hex}"
         ctx.register_platform_handler("discord", wire)
         ctx.register_hook("on_session_finalize", self.finalize)
-        ctx.register_hook("on_session_reset", self.reset)
         ctx.on_unload(self.close)
 
     def wire_interactions(self, bot, _adapter):

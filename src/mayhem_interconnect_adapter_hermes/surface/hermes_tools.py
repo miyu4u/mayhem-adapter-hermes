@@ -4,7 +4,7 @@ import json
 from contextvars import ContextVar
 
 from .. import topics
-from ..display import manual_page
+from ..display import manual_page, normalized_cwd
 from ..display import nonblank as _text
 from ..schema import argument_shapes
 from .interface import MayhemRequest, Submit
@@ -109,7 +109,9 @@ def render_result(action, result):
 
 
 class HermesToolsSurface:
-    def __init__(self, submit: Submit):
+    def __init__(self, submit: Submit, *, ctx=None, remember_cwd=None):
+        self.ctx = ctx
+        self.remember_cwd = remember_cwd
         self.submit = submit
         self._tool_call: ContextVar[tuple[str | None, str | None] | None] = ContextVar("mayhem_tool_call", default=None)
 
@@ -143,6 +145,13 @@ class HermesToolsSurface:
             return _failure("native_session_required")
         if action in {"send", "ask", "inbox"} and not _text(tool_call_id):
             return _failure("native_tool_call_required")
+        if (action == "list-cwd" and "cwd" not in args and native is not None and self.ctx is not None
+                and self.ctx.session_surface() in ("cli", "tui", "desktop", "acp")):
+            cwd = normalized_cwd(self.ctx.session_cwd())
+            if cwd:
+                args = {**args, "cwd": cwd}
+                if self.remember_cwd:
+                    self.remember_cwd(session_id, cwd)
         return render_result(action, self.submit(MayhemRequest(action, args, session_id, tool_call_id)))
 
     def _operation(self, action, args, session_id):

@@ -40,7 +40,10 @@ class Provider(BaseHTTPRequestHandler):
         if (direct and self.server.first_functions is None and last.get("role") == "user"
                 and "Please talk with the review peer." in str(last.get("content"))):
             self.server.first_functions = {t["function"]["name"]: t["function"] for t in request.get("tools", [])}
-        if "tool_call" in tools or (direct and "mayhem" in tools):
+        if last.get('role') == 'user' and 'Mayhem idle thread probe' in str(last.get('content')):
+            self.server.wake_requests += 1
+            message, finish = {'role': 'assistant', 'content': 'Idle thread response.'}, 'stop'
+        elif "tool_call" in tools or (direct and "mayhem" in tools):
             if not direct:
                 assert "mayhem_ops" not in tools and "mayhem_topics" not in tools
             prior = [m for m in request["messages"] if m["role"] == "tool"]
@@ -245,6 +248,33 @@ async def exercise(with_document, reload_plugin=False):
             assert pin is not None and (pin.native, pin.key) == (entry.session_id, key)
             binding = adapter.service.current_binding(entry.session_id)
             assert binding.session_id == "chat-logical" and len(calls) == 7
+            if reload_plugin:
+                from gateway.platforms.base import SendResult
+                from hermes_cli.plugins import PluginContext, PluginManifest
+
+                replied = asyncio.Event()
+                targets = []
+
+                async def capture_reply(chat_id, content, **kwargs):
+                    if 'Idle thread response.' in content:
+                        targets.append(str(chat_id))
+                        replied.set()
+                    return SendResult(success=True, message_id='fixture-reply')
+
+                runner._wire_adapter_handlers(transport, message_handler=handler)
+                runner._gateway_loop = asyncio.get_running_loop()
+                runner._running = True
+                manager.set_gateway_message_injector(runner, runner._schedule_plugin_message_injection)
+                ctx = PluginContext(PluginManifest(name='mayhem', key='mayhem', source='user'), manager)
+                try:
+                    with patch.object(transport, 'send', capture_reply):
+                        assert ctx.inject_message('Mayhem idle thread probe', session_key=key)
+                        await asyncio.wait_for(replied.wait(), 12)
+                        assert targets == [THREAD], targets
+                        assert len(calls) == 7, calls
+                finally:
+                    manager.clear_gateway_message_injector(runner)
+                    runner._running = False
             attack = {"action": "send", "args": {"recipient_session_id": PEER, "text": "wrong turn"}}
             expected = {"error": "discord_human_turn_required"}
             slot = runner._session_state(key).turn
@@ -377,7 +407,11 @@ async def exercise(with_document, reload_plugin=False):
             assert not received
             with scoped_session_key("idle-ink-route"):
                 invoke_hook("on_session_open", session_id="idle-ink-native", platform="tui", reason="create")
+                assert not polled.is_set()
+                assert adapter.ink_reference("idle-ink-native", "idle-ink-route").deliver is None
+                invoke_hook("on_session_open", session_id="idle-ink-native", platform="tui", reason="resume")
             assert await asyncio.to_thread(polled.wait, 3), received
+            assert sum(action == "sessions.register" for action, *_ in received) == 1
             assert received[0][0] == "sessions.register"
             assert "messages.receipt.context_enqueued" in received[0][1]["capabilities"]
             invoke_hook("on_session_finalize", session_id="idle-ink-native")
@@ -403,6 +437,7 @@ class DiscordChatTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(Path(source) / ".env"))
         with tempfile.TemporaryDirectory(dir="/tmp") as temp, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
             provider.direct = direct
+            provider.wake_requests = 0
             provider.first_functions = None
             root = Path(temp).resolve()
             launch = root / ".hermes"
@@ -447,6 +482,7 @@ class DiscordChatTests(unittest.TestCase):
                 provider.shutdown()
                 thread.join()
             self.assertEqual(run.returncode, 0, run.stderr + str(provider.results))
+            self.assertEqual(provider.wake_requests, int(reload_plugin))
             self.assertEqual(len(provider.results), 6)
             inbox = json.loads(provider.results[3])
             for index in (0, 3, 5):
